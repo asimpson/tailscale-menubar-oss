@@ -9,13 +9,14 @@ struct MenuBarMenu: View {
     @Bindable var tailscale: TailscaleService
 
     private static let adminURL = URL(string: "https://login.tailscale.com/admin")!
+    private static let installGuideURL = URL(string: "https://github.com/tailscale/tailscale/wiki/Tailscaled-on-macOS")!
 
     var body: some View {
         if let status = tailscale.status {
             Group {
                 if status.isConnected, let selfNode = status.selfNode, let ip = selfNode.primaryIP {
                     Button("This device: \(selfNode.displayName) (\(ip))") {
-                        tailscale.copyIPToClipboard(ip)
+                        tailscale.copyToClipboard(ip)
                     }
                 }
 
@@ -36,7 +37,7 @@ struct MenuBarMenu: View {
                             ForEach(onlinePeers) { peer in
                                 Button(peer.displayName) {
                                     if let ip = peer.primaryIP {
-                                        tailscale.copyIPToClipboard(ip)
+                                        tailscale.copyToClipboard(ip)
                                     }
                                 }
                             }
@@ -69,6 +70,8 @@ struct MenuBarMenu: View {
             }
             .disabled(tailscale.isLoading)
 
+            updateMenuItem
+
             Divider()
 
             Button("Quit") {
@@ -79,9 +82,14 @@ struct MenuBarMenu: View {
             Label("Error: \(error)", systemImage: "exclamationmark.triangle")
 
             Button("Retry") {
-                Task { await tailscale.refreshStatus() }
+                Task {
+                    await tailscale.refreshStatus()
+                    await tailscale.refreshAvailableUpdate()
+                }
             }
             .disabled(tailscale.isLoading)
+
+            updateMenuItem
 
             Divider()
 
@@ -92,6 +100,32 @@ struct MenuBarMenu: View {
             HStack {
                 ProgressView()
                 Text("Connecting...")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var updateMenuItem: some View {
+        if let update = tailscale.availableUpdate {
+            Divider()
+
+            Menu("Update Available: \(update.latestVersion)") {
+                Text("Installed: \(update.installedVersion)")
+                Text("Latest: \(update.latestVersion)")
+
+                Divider()
+
+                Button("Copy Go install command") {
+                    tailscale.copyToClipboard(update.installCommand)
+                }
+
+                Button("Open OSS install guide...") {
+                    NSWorkspace.shared.open(Self.installGuideURL)
+                }
+
+                Button("View release notes...") {
+                    NSWorkspace.shared.open(update.releaseNotesURL)
+                }
             }
         }
     }

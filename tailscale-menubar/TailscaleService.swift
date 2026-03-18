@@ -11,20 +11,31 @@ import Observation
 @Observable
 final class TailscaleService {
     var status: TailscaleStatus?
+    var availableUpdate: TailscaleAvailableUpdate?
     var isLoading = false
     var error: String?
 
     private static let refreshInterval: TimeInterval = 5
+    private static let updateCheckInterval: TimeInterval = 60 * 60 * 6
     private var refreshTimer: Timer?
+    private var updateTimer: Timer?
     private let tailscalePath: String
 
     init() {
         tailscalePath = Self.findTailscalePath()
-        Task { await refreshStatus() }
+        Task {
+            await refreshStatus()
+            await refreshAvailableUpdate()
+        }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
             Task { await self?.refreshStatus() }
         }
         refreshTimer?.tolerance = Self.refreshInterval * 0.2
+
+        updateTimer = Timer.scheduledTimer(withTimeInterval: Self.updateCheckInterval, repeats: true) { [weak self] _ in
+            Task { await self?.refreshAvailableUpdate() }
+        }
+        updateTimer?.tolerance = Self.updateCheckInterval * 0.2
     }
 
     func setConnected(_ isConnected: Bool) async {
@@ -50,10 +61,20 @@ final class TailscaleService {
         }
     }
 
-    func copyIPToClipboard(_ ip: String) {
+    func refreshAvailableUpdate() async {
+        do {
+            let output = try await runCommand(["version", "--json", "--upstream"])
+            let versionInfo = try JSONDecoder().decode(TailscaleVersionInfo.self, from: Data(output.utf8))
+            availableUpdate = Self.makeAvailableUpdate(from: versionInfo)
+        } catch {
+            availableUpdate = nil
+        }
+    }
+
+    func copyToClipboard(_ value: String) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(ip, forType: .string)
+        pasteboard.setString(value, forType: .string)
     }
 
     private func perform(_ arguments: [String]) async {
@@ -130,5 +151,19 @@ final class TailscaleService {
             return (URL(fileURLWithPath: path), arguments)
         }
         return (URL(fileURLWithPath: "/usr/bin/env"), [path] + arguments)
+    }
+
+    private static func makeAvailableUpdate(from versionInfo: TailscaleVersionInfo) -> TailscaleAvailableUpdate? {
+        guard let upstreamVersion = versionInfo.upstream,
+              let installedVersion = SemanticVersion(versionInfo.majorMinorPatch),
+              let latestVersion = SemanticVersion(upstreamVersion),
+              installedVersion < latestVersion else {
+            return nil
+        }
+
+        return TailscaleAvailableUpdate(
+            installedVersion: versionInfo.majorMinorPatch,
+            latestVersion: upstreamVersion
+        )
     }
 }
