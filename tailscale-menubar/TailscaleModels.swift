@@ -9,11 +9,15 @@ struct TailscaleStatus: Decodable {
     let backendState: String
     let selfNode: TailscalePeer?
     let peer: [String: TailscalePeer]?
+    let currentTailnet: TailscaleCurrentTailnet?
+    let magicDNSSuffix: String?
 
     enum CodingKeys: String, CodingKey {
         case backendState = "BackendState"
         case selfNode = "Self"
         case peer = "Peer"
+        case currentTailnet = "CurrentTailnet"
+        case magicDNSSuffix = "MagicDNSSuffix"
     }
 
     var isConnected: Bool {
@@ -36,6 +40,63 @@ struct TailscaleStatus: Decodable {
 
     var currentExitNode: TailscalePeer? {
         peer?.values.first { $0.exitNode }
+    }
+}
+
+struct TailscaleCurrentTailnet: Decodable {
+    let name: String?
+    let magicDNSSuffix: String?
+
+    enum CodingKeys: String, CodingKey {
+        case name = "Name"
+        case magicDNSSuffix = "MagicDNSSuffix"
+    }
+}
+
+struct TailscaleTailnet: Identifiable, Equatable {
+    let id: String
+    let name: String
+    let account: String
+    let isActive: Bool
+
+    var displayName: String {
+        name.caseInsensitiveCompare(account) == .orderedSame ? name : "\(name) (\(account))"
+    }
+
+    static func parseList(_ output: String) -> [TailscaleTailnet] {
+        output.split(whereSeparator: { $0.isNewline }).compactMap { line in
+            var columns = line.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+            guard !columns.isEmpty else {
+                return nil
+            }
+
+            let activeMarkers = Set(["*", "active", "(active)", "current", "(current)"])
+            var isActive = columns.contains { activeMarkers.contains($0.lowercased()) }
+            columns.removeAll { activeMarkers.contains($0.lowercased()) }
+
+            if let first = columns.first, first.hasPrefix("*") {
+                columns[0].removeFirst()
+                isActive = true
+            }
+            if let last = columns.last, last.hasSuffix("*") {
+                let lastIndex = columns.index(before: columns.endIndex)
+                columns[lastIndex].removeLast()
+                isActive = true
+            }
+
+            guard columns.count >= 3,
+                  columns[0].caseInsensitiveCompare("ID") != .orderedSame,
+                  !columns[0].isEmpty else {
+                return nil
+            }
+
+            return TailscaleTailnet(
+                id: columns[0],
+                name: columns[1],
+                account: columns.dropFirst(2).joined(separator: " "),
+                isActive: isActive
+            )
+        }
     }
 }
 
