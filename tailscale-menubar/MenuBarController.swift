@@ -53,7 +53,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
             }
 
             menu.addItem(item(status.isConnected ? "Disconnect" : "Connect", enabled: enabled) { [tailscale] in
-                Task { await tailscale?.setConnected(!status.isConnected) }
+                self.runAction { try await tailscale?.setConnected(!status.isConnected) }
             })
 
             menu.addItem(.separator())
@@ -119,7 +119,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
     private func exitNodeItems(_ status: TailscaleStatus) -> [NSMenuItem] {
         let none = item("None") { [tailscale] in
-            Task { await tailscale?.setExitNode(nil) }
+            self.runAction { try await tailscale?.setExitNode(nil) }
         }
         none.state = status.currentExitNode == nil ? .on : .off
 
@@ -130,7 +130,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
         return [none, .separator()] + exitNodes.map { node in
             let nodeItem = item(node.displayName, enabled: node.online) { [tailscale] in
-                Task { await tailscale?.setExitNode(node) }
+                self.runAction { try await tailscale?.setExitNode(node) }
             }
             nodeItem.state = node.exitNode ? .on : .off
             return nodeItem
@@ -141,7 +141,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
         tailscale.tailnets.map { tailnet in
             let isCurrent = tailscale.isCurrentTailnet(tailnet)
             let tailnetItem = item(tailnet.displayName, enabled: !isCurrent) { [tailscale] in
-                Task { await tailscale?.switchTailnet(tailnet) }
+                self.runAction { try await tailscale?.switchTailnet(tailnet) }
             }
             tailnetItem.state = isCurrent ? .on : .off
             return tailnetItem
@@ -163,6 +163,21 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                 NSWorkspace.shared.open(update.releaseNotesURL)
             }
         ]
+    }
+
+    /// Runs a state-changing action and shows an alert if it fails; the menu has already closed, so it can't show the error.
+    private func runAction(_ action: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await action()
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Tailscale command failed"
+                alert.informativeText = error.localizedDescription
+                NSApp.activate()
+                alert.runModal()
+            }
+        }
     }
 
     // MARK: - Menu item helpers

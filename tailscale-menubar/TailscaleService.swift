@@ -42,20 +42,20 @@ final class TailscaleService {
         updateTimer?.tolerance = Self.updateCheckInterval * 0.2
     }
 
-    func setConnected(_ isConnected: Bool) async {
-        await perform([isConnected ? "up" : "down"])
+    func setConnected(_ isConnected: Bool) async throws {
+        try await perform([isConnected ? "up" : "down"])
     }
 
-    func setExitNode(_ peer: TailscalePeer?) async {
-        await perform(["set", "--exit-node=\(peer?.dnsName ?? "")"])
+    func setExitNode(_ peer: TailscalePeer?) async throws {
+        try await perform(["set", "--exit-node=\(peer?.dnsName ?? "")"])
     }
 
-    func switchTailnet(_ tailnet: TailscaleTailnet) async {
+    func switchTailnet(_ tailnet: TailscaleTailnet) async throws {
         guard !isCurrentTailnet(tailnet) else {
             return
         }
 
-        await perform(["switch", tailnet.id])
+        try await perform(["switch", tailnet.id])
         await refreshTailnets()
     }
 
@@ -125,22 +125,18 @@ final class TailscaleService {
         pasteboard.setString(value, forType: .string)
     }
 
-    private func perform(_ arguments: [String]) async {
+    /// Runs a command that changes state, refreshes status either way, and rethrows a failure for the UI to report.
+    private func perform(_ arguments: [String]) async throws {
         isLoading = true
         defer { isLoading = false }
 
-        let commandError: String?
         do {
             _ = try await runCommand(arguments)
-            commandError = nil
         } catch {
-            commandError = error.localizedDescription
+            await refreshStatus()
+            throw error
         }
-
         await refreshStatus()
-        if let commandError {
-            error = commandError
-        }
     }
 
     private func runCommand(_ arguments: [String]) async throws -> String {
@@ -152,12 +148,14 @@ final class TailscaleService {
             DispatchQueue.global(qos: .userInitiated).async {
                 let (executableURL, resolvedArguments) = resolveExecutable(path: path, arguments: arguments)
                 let process = Process()
-                let pipe = Pipe()
+                let stdout = Pipe()
+                let stderr = Pipe()
 
                 process.executableURL = executableURL
                 process.arguments = resolvedArguments
-                process.standardOutput = pipe
-                process.standardError = pipe
+                // Separate pipes so CLI warnings on stderr never end up in the JSON we decode.
+                process.standardOutput = stdout
+                process.standardError = stderr
 
                 do {
                     try process.run()
@@ -166,17 +164,21 @@ final class TailscaleService {
                     return
                 }
 
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
+                // Read stdout first: status JSON can outgrow the pipe buffer, stderr is a few lines.
+                let output = String(decoding: stdout.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let errorOutput = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 process.waitUntilExit()
 
-                let output = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 if process.terminationStatus == 0 {
                     continuation.resume(returning: output)
                 } else {
+                    let message = [errorOutput, output].first { !$0.isEmpty } ?? "Command failed"
                     let error = NSError(
                         domain: "TailscaleService",
                         code: Int(process.terminationStatus),
-                        userInfo: [NSLocalizedDescriptionKey: output.isEmpty ? "Command failed" : output]
+                        userInfo: [NSLocalizedDescriptionKey: message]
                     )
                     continuation.resume(throwing: error)
                 }

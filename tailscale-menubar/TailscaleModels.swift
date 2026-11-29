@@ -5,7 +5,7 @@
 
 import Foundation
 
-struct TailscaleStatus: Decodable {
+struct TailscaleStatus: Decodable, Equatable {
     let backendState: String
     let selfNode: TailscalePeer?
     let peer: [String: TailscalePeer]?
@@ -43,7 +43,7 @@ struct TailscaleStatus: Decodable {
     }
 }
 
-struct TailscaleCurrentTailnet: Decodable {
+struct TailscaleCurrentTailnet: Decodable, Equatable {
     let name: String?
     let magicDNSSuffix: String?
 
@@ -100,7 +100,7 @@ struct TailscaleTailnet: Identifiable, Equatable {
     }
 }
 
-struct TailscalePeer: Decodable, Identifiable {
+struct TailscalePeer: Decodable, Identifiable, Equatable {
     let id: String
     let hostName: String
     let dnsName: String
