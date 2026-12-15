@@ -60,6 +60,7 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
 
             if status.isConnected {
                 menu.addItem(submenu("Network Devices", items: networkDeviceItems(status), enabled: enabled))
+                menu.addItem(submenu("Services", items: serviceItems(status), enabled: enabled))
                 menu.addItem(submenu("Exit Nodes", items: exitNodeItems(status), enabled: enabled))
             }
 
@@ -113,6 +114,32 @@ final class MenuBarController: NSObject, NSApplicationDelegate {
                 if let ip = peer.primaryIP {
                     tailscale?.copyToClipboard(ip)
                 }
+            }
+        }
+    }
+
+    private func serviceItems(_ status: TailscaleStatus) -> [NSMenuItem] {
+        let services = status.onlineServices
+        guard !services.isEmpty else {
+            return [label("No services online")]
+        }
+
+        let suffix = (status.currentTailnet?.magicDNSSuffix ?? status.magicDNSSuffix ?? "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return services.flatMap { service in
+            let short = serviceItem(service.shortName)
+            guard !suffix.isEmpty else { return [short] }
+
+            short.isAlternate = true
+            short.keyEquivalentModifierMask = .option
+            return [serviceItem("\(service.shortName).\(suffix)"), short]
+        }
+    }
+
+    private func serviceItem(_ host: String) -> NSMenuItem {
+        item(host) {
+            if let url = URL(string: "https://\(host)") {
+                NSWorkspace.shared.open(url)
             }
         }
     }

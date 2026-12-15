@@ -24,9 +24,12 @@ struct TailscaleStatus: Decodable, Equatable {
         backendState == "Running"
     }
 
+    private var peers: [TailscalePeer] {
+        peer.map { Array($0.values) } ?? []
+    }
+
     var sortedPeers: [TailscalePeer] {
-        let peers = peer.map { Array($0.values) } ?? []
-        return peers.sorted { lhs, rhs in
+        peers.sorted { lhs, rhs in
             if lhs.online != rhs.online {
                 return lhs.online
             }
@@ -36,6 +39,18 @@ struct TailscaleStatus: Decodable, Equatable {
 
     var exitNodes: [TailscalePeer] {
         sortedPeers.filter(\.exitNodeOption)
+    }
+
+    var onlineServices: [TailnetService] {
+        guard let selfNode, let services = selfNode.capabilities?.services, !services.isEmpty else { return [] }
+
+        // A service can stay visible after its hosts go offline. Match its exact IP routes.
+        let routes = Set(([selfNode] + peers).filter(\.online).flatMap { $0.allowedIPs ?? [] })
+        return services.filter { service in
+            service.addresses.contains { ip in
+                routes.contains(ip.contains(":") ? "\(ip)/128" : "\(ip)/32")
+            }
+        }
     }
 
     var currentExitNode: TailscalePeer? {
@@ -105,6 +120,8 @@ struct TailscalePeer: Decodable, Identifiable, Equatable {
     let hostName: String
     let dnsName: String
     let tailscaleIPs: [String]?
+    let allowedIPs: [String]?
+    let capabilities: TailscaleCapabilities?
     let online: Bool
     let exitNode: Bool
     let exitNodeOption: Bool
@@ -114,6 +131,8 @@ struct TailscalePeer: Decodable, Identifiable, Equatable {
         case hostName = "HostName"
         case dnsName = "DNSName"
         case tailscaleIPs = "TailscaleIPs"
+        case allowedIPs = "AllowedIPs"
+        case capabilities = "CapMap"
         case online = "Online"
         case exitNode = "ExitNode"
         case exitNodeOption = "ExitNodeOption"
@@ -125,6 +144,38 @@ struct TailscalePeer: Decodable, Identifiable, Equatable {
 
     var primaryIP: String? {
         tailscaleIPs?.first
+    }
+}
+
+struct TailscaleCapabilities: Decodable, Equatable {
+    let services: [TailnetService]
+
+    private struct Key: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Key.self)
+        services = container.allKeys.filter { $0.stringValue.hasPrefix("services/") }.flatMap { key in
+            (try? container.decode([TailnetService].self, forKey: key)) ?? []
+        }.sorted { $0.shortName.localizedCaseInsensitiveCompare($1.shortName) == .orderedAscending }
+    }
+}
+
+struct TailnetService: Decodable, Equatable {
+    let name: String
+    let addresses: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case name = "Name"
+        case addresses = "Addrs"
+    }
+
+    var shortName: String {
+        name.hasPrefix("svc:") ? String(name.dropFirst(4)) : name
     }
 }
 
